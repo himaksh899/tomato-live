@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: tomato-live
+    env: node
+    plan: free
+    buildCommand: npm install
+    startCommand: node src/server.js
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: EVAL_ENABLED
+        value: "true"
+      - key: WEBHOOK_SECRET
+        value: whsec_aiopen_r2_test
+      - key: JWT_SECRET
+        generateValue: true

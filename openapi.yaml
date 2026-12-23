@@ -1,0 +1,297 @@
+openapi: 3.0.3
+info:
+  title: Tomato Live API
+  version: 1.0.0
+  description: Order dispatch and live tracking backend. Auth is Bearer JWT. All errors use {error:{code,message}}.
+servers:
+  - url: http://localhost:3000
+tags:
+  - name: Auth
+  - name: Orders
+  - name: Riders
+  - name: Payments
+  - name: Support
+  - name: Eval
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    Error:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code: { type: string, example: VALIDATION_ERROR }
+            message: { type: string }
+    User:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        email: { type: string }
+        role: { type: string, enum: [customer, restaurant, rider, admin] }
+    Order:
+      type: object
+      properties:
+        id: { type: string }
+        status: { type: string, enum: [PLACED, ACCEPTED, READY, PICKED_UP, DELIVERED, CANCELLED] }
+        total: { type: number }
+        payment_status: { type: string, enum: [unpaid, paid] }
+        restaurant_id: { type: string }
+        customer_id: { type: string }
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              name: { type: string }
+              price: { type: number }
+              quantity: { type: integer }
+        assigned_rider_id: { type: string, nullable: true }
+        rider_id: { type: string, nullable: true }
+        delivery_lat: { type: number }
+        delivery_lng: { type: number }
+        eta_seconds: { type: integer, nullable: true }
+        created_at: { type: string }
+        updated_at: { type: string }
+    OrderCreate:
+      type: object
+      required: [restaurant_id]
+      properties:
+        restaurant_id: { type: string }
+        restaurantId: { type: string }
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              name: { type: string }
+              price: { type: number }
+              quantity: { type: integer }
+              qty: { type: integer }
+        total: { type: number }
+        delivery_lat: { type: number }
+        deliveryLat: { type: number }
+        lat: { type: number }
+        delivery_lng: { type: number }
+        deliveryLng: { type: number }
+        lng: { type: number }
+        address: { type: string }
+paths:
+  /health:
+    get:
+      summary: Health check
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, properties: { ok: { type: boolean } } } } } }
+  /api/auth/register:
+    post:
+      tags: [Auth]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, email, password, role]
+              properties:
+                name: { type: string }
+                email: { type: string }
+                password: { type: string }
+                role: { type: string, enum: [customer, restaurant, rider, admin] }
+      responses:
+        '201': { description: Created, content: { application/json: { schema: { type: object, properties: { user: { $ref: '#/components/schemas/User' }, token: { type: string } } } } } }
+        '400': { description: Validation error, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /api/auth/login:
+    post:
+      tags: [Auth]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string }
+                password: { type: string }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, properties: { user: { $ref: '#/components/schemas/User' }, token: { type: string } } } } } }
+        '401': { description: Invalid credentials, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /api/orders:
+    post:
+      tags: [Orders]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OrderCreate' }
+      responses:
+        '201': { description: Order placed, content: { application/json: { schema: { $ref: '#/components/schemas/Order' } } } }
+        '200': { description: Same Idempotency-Key replayed — the original order, content: { application/json: { schema: { $ref: '#/components/schemas/Order' } } } }
+        '400': { description: Validation error, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '401': { description: Unauthorized, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /api/orders/{id}:
+    get:
+      tags: [Orders]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: Order, content: { application/json: { schema: { $ref: '#/components/schemas/Order' } } } }
+        '404': { description: Not found, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /api/orders/{id}/status:
+    post:
+      tags: [Orders]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [ACCEPTED, READY, PICKED_UP, DELIVERED, CANCELLED] }
+      responses:
+        '200': { description: Updated order, content: { application/json: { schema: { $ref: '#/components/schemas/Order' } } } }
+        '409': { description: Illegal transition or payment required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /api/orders/{id}/track:
+    get:
+      tags: [Orders]
+      security: [{ bearerAuth: [] }]
+      description: Server-Sent Events stream. Sends an immediate snapshot, then update/location events, plus a heartbeat comment every 15 s.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: text/event-stream }
+  /api/riders/{id}/location:
+    post:
+      tags: [Riders]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [lat, lng]
+              properties:
+                lat: { type: number }
+                latitude: { type: number }
+                lng: { type: number }
+                longitude: { type: number }
+      responses:
+        '200': { description: Location stored, content: { application/json: { schema: { type: object, properties: { ok: { type: boolean }, rider_id: { type: string }, online: { type: boolean } } } } } }
+  /api/riders/{id}/offers:
+    get:
+      tags: [Riders]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: Live offers, content: { application/json: { schema: { type: object, properties: { offers: { type: array, items: { type: object, properties: { offer_id: { type: string }, order_id: { type: string } } } } } } } } }
+  /api/riders/{id}/offers/{offerId}/accept:
+    post:
+      tags: [Riders]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: offerId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: Accepted, content: { application/json: { schema: { type: object, properties: { ok: { type: boolean }, order_id: { type: string }, rider_id: { type: string }, status: { type: string } } } } } }
+        '409': { description: Expired, taken, or at capacity, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /api/payments/webhook:
+    post:
+      tags: [Payments]
+      description: Signed mock-provider webhook. Header X-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256(secret, "<t>.<raw body>")>. Secret defaults to whsec_aiopen_r2_test.
+      parameters:
+        - name: X-Signature
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                id: { type: string }
+                type: { type: string, example: payment.succeeded }
+                data:
+                  type: object
+                  properties:
+                    order_id: { type: string }
+                    amount: { type: number }
+      responses:
+        '200': { description: Processed (or duplicate/ignored), content: { application/json: { schema: { type: object, properties: { ok: { type: boolean }, duplicate: { type: boolean } } } } } }
+        '401': { description: Forged or stale signature, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /api/eval/actors:
+    post:
+      tags: [Eval]
+      description: Test hook, enabled when EVAL_ENABLED is not "false" (default true).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                riders: { type: integer }
+                restaurants: { type: integer }
+                customers: { type: integer }
+                near: { type: object, properties: { lat: { type: number }, lng: { type: number } } }
+                rider_capacity: { type: integer, example: 2 }
+      responses:
+        '200': { description: Created actors, content: { application/json: { schema: { type: object, properties: { riders: { type: array, items: { type: object, properties: { id: { type: string }, token: { type: string }, capacity: { type: integer } } } }, restaurants: { type: array, items: { type: object, properties: { id: { type: string }, token: { type: string } } } }, customers: { type: array, items: { type: object, properties: { id: { type: string }, token: { type: string } } } } } } } } }
+  /api/support/ask:
+    post:
+      tags: [Support]
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                question: { type: string }
+                order_id: { type: string }
+                orderId: { type: string }
+      responses:
+        '200': { description: Grounded answer, content: { application/json: { schema: { type: object, properties: { answer: { type: string }, order_id: { type: string, nullable: true }, status: { type: string, nullable: true }, eta_seconds: { type: integer, nullable: true }, delay_reason: { type: string, nullable: true }, rider_id: { type: string, nullable: true } } } } } }
