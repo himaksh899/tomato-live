@@ -97,7 +97,9 @@ router.post('/:id/status', auth, async (req, res, next) => {
         const e = new Error('Only a rider or admin can set this status');
         e.status = 403; e.code = 'FORBIDDEN'; throw e;
       }
-      if (role === 'rider' && order.assigned_rider_id && order.assigned_rider_id !== req.user.id) {
+      // Only the assigned rider may pick up / deliver. (Previously, when no
+      // rider was assigned yet, any rider passed this check — fixed.)
+      if (role === 'rider' && order.assigned_rider_id !== req.user.id) {
         const e = new Error('Only the assigned rider can set this status');
         e.status = 403; e.code = 'FORBIDDEN'; throw e;
       }

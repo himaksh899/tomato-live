@@ -47,6 +47,7 @@ Rider ─────┤        │  ├─ /api/orders, /api/riders, /api/auth,
 2. **Atomic accept.** `acceptOffer()` is fully synchronous — check (offer pending + unexpired, order still READY + unassigned, rider online + under capacity) and reserve (mark offer accepted, set `assigned_rider_id`) happen in one tick with **no `await` between them**, so nothing can interleave, even under parallel HTTP requests. Node's single-threaded event loop makes this a real critical section.
 3. **Capacity counted at accept time**, not offer time: `activeAssignments()` counts orders in READY/PICKED_UP for that rider and is re-checked inside the same synchronous block.
 4. **Dispatch is sequential per order** (worker drains the queue one job at a time; per-order lock guards re-queues from the sweeper).
+5. **Eval reset:** `POST /api/eval/actors` marks all pre-existing riders offline before creating new actors, so a fresh test scenario never loses its first offer to a stale rider from an earlier scenario (that rider would hold the offer for its 30 s TTL while the harness sees nothing).
 
 ## What happens when a rider accepts after the timeout
 

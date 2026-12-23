@@ -60,7 +60,7 @@ Docs: `GET /docs` (Swagger UI), `GET /openapi.json`. Health: `GET /health`.
 - `GET /api/orders/:id` → full order (incl. `assigned_rider_id` / `rider_id`, `eta_seconds`)
 - `GET /api/orders/:id/track` → SSE snapshot + updates + 15 s heartbeat
 - `POST /api/payments/webhook` — header `X-Signature: t=<unix>,v1=<hex HMAC-SHA256(secret, "<t>.<raw body>")>`
-- `POST /api/eval/actors` `{"riders":n,"restaurants":n,"customers":n,"near":{"lat","lng"},"rider_capacity":2}` → actors with JWTs
+- `POST /api/eval/actors` `{"riders":n,"restaurants":n,"customers":n,"near":{"lat","lng"},"rider_capacity":2}` → actors with JWTs (resets all previous riders to offline first, so a fresh scenario starts from a clean dispatch slate)
 - `POST /api/support/ask` `{question, order_id}` → `{answer, order_id, status, eta_seconds, delay_reason, rider_id}`
 
 Order flow for tests: create order → payment webhook (`payment.succeeded`)

@@ -8,11 +8,17 @@ const router = express.Router();
 const EVAL_ENABLED = process.env.EVAL_ENABLED !== 'false'; // default true
 
 // POST /api/eval/actors — test hook. Enabled when EVAL_ENABLED != "false".
+// Scenario setup: reset every pre-existing rider to offline first, so a
+// fresh scenario starts from a clean dispatch slate. Without this, riders
+// from an earlier scenario (still within their 60 s online window) could
+// take the first offer and block re-offer for its whole 30 s TTL, while a
+// harness polling only its own new riders sees nothing.
 router.post('/actors', async (req, res, next) => {
   try {
     if (!EVAL_ENABLED) {
       return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Eval endpoints are disabled' } });
     }
+    for (const r of store.riders.values()) { r.last_seen = null; }
     const b = req.body || {};
     const nRiders = Math.max(0, Math.min(1000, Number(b.riders) || 0));
     const nRestaurants = Math.max(0, Math.min(1000, Number(b.restaurants) || 0));
