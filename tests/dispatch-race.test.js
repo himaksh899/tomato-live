@@ -176,6 +176,55 @@ test('capacity: rider at capacity cannot accept another offer', async () => {
   assert.equal(mine.length, 0, 'rider at capacity received an offer for a third order');
 });
 
+test('eval reset: a second actors call takes earlier riders offline, so a fresh scenario never loses its first offer to a stale rider', async () => {
+  const DELIVERY = { lat: 12.972, lng: 77.595 };
+  const a1 = await makeActors(1);
+  const stale = a1.riders[0];
+  await req('POST', `/api/riders/${stale.id}/location`, { token: stale.token, body: { lat: DELIVERY.lat, lng: DELIVERY.lng } });
+  // Fresh scenario: this eval call must take the earlier rider offline.
+  const a2 = await makeActors(1);
+  const fresh = a2.riders[0];
+  await req('POST', `/api/riders/${fresh.id}/location`, { token: fresh.token, body: { lat: DELIVERY.lat + 0.04, lng: DELIVERY.lng } }); // ~4.4 km away
+  const order = await paidOrder(a2.customers[0], a2.restaurants[0].id, `idem-reset-${Date.now()}`, DELIVERY);
+  await req('POST', `/api/orders/${order.id}/status`, { token: a2.restaurants[0].token, body: { status: 'ACCEPTED' } });
+  await req('POST', `/api/orders/${order.id}/status`, { token: a2.restaurants[0].token, body: { status: 'READY' } });
+  let offer = null;
+  for (let i = 0; i < 30 && !offer; i++) {
+    const res = await req('GET', `/api/riders/${fresh.id}/offers`, { token: fresh.token });
+    offer = res.json.offers && res.json.offers.find((o) => o.order_id === order.id);
+    if (!offer) await new Promise((r) => setTimeout(r, 200));
+  }
+  assert.ok(offer, 'fresh rider got no offer within 6s');
+  const staleRes = await req('GET', `/api/riders/${stale.id}/offers`, { token: stale.token });
+  assert.equal((staleRes.json.offers || []).length, 0, 'stale rider received an offer after eval reset');
+});
+
+test('only the assigned rider can pick up: unassigned rider gets 403, assigned rider 200', async () => {
+  const DELIVERY = { lat: 12.972, lng: 77.595 };
+  const a = await makeActors(2);
+  const rider0 = a.riders[0]; const rider1 = a.riders[1];
+  await req('POST', `/api/riders/${rider0.id}/location`, { token: rider0.token, body: { lat: DELIVERY.lat, lng: DELIVERY.lng } });
+  await req('POST', `/api/riders/${rider1.id}/location`, { token: rider1.token, body: { lat: DELIVERY.lat + 0.04, lng: DELIVERY.lng } });
+  const order = await paidOrder(a.customers[0], a.restaurants[0].id, `idem-pickup-${Date.now()}`, DELIVERY);
+  await req('POST', `/api/orders/${order.id}/status`, { token: a.restaurants[0].token, body: { status: 'ACCEPTED' } });
+  await req('POST', `/api/orders/${order.id}/status`, { token: a.restaurants[0].token, body: { status: 'READY' } });
+  // No one is assigned yet: rider1 must not be able to pick up.
+  const bad = await req('POST', `/api/orders/${order.id}/status`, { token: rider1.token, body: { status: 'PICKED_UP' } });
+  assert.equal(bad.status, 403, JSON.stringify(bad.json));
+  // Wait for the offer (goes to rider0, the nearest), accept, then pick up.
+  let offer = null;
+  for (let i = 0; i < 30 && !offer; i++) {
+    const res = await req('GET', `/api/riders/${rider0.id}/offers`, { token: rider0.token });
+    offer = res.json.offers && res.json.offers.find((o) => o.order_id === order.id);
+    if (!offer) await new Promise((r) => setTimeout(r, 200));
+  }
+  assert.ok(offer, 'no offer appeared within 6s');
+  const acc = await req('POST', `/api/riders/${rider0.id}/offers/${offer.offer_id}/accept`, { token: rider0.token });
+  assert.equal(acc.status, 200, JSON.stringify(acc.json));
+  const pk = await req('POST', `/api/orders/${order.id}/status`, { token: rider0.token, body: { status: 'PICKED_UP' } });
+  assert.equal(pk.status, 200, JSON.stringify(pk.json));
+});
+
 test('support/ask is grounded: unknown order says so, known order uses real status', async () => {
   const a = await makeActors(1);
   const unknown = await req('POST', '/api/support/ask', { token: a.customers[0].token, body: { question: 'where is my order?', order_id: '00000000-0000-0000-0000-000000000000' } });
