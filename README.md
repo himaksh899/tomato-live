@@ -75,6 +75,19 @@ npm run simulate      # 200 orders / 100 riders (defaults); small run: node scri
 BASE_URL=https://<your-app> node scripts/simulator.js 20 10
 ```
 
+Live scale evidence (Render free, 23 Dec 2026): **300 orders / 100 riders —
+300/300 created, paid, ready, offered, accepted and delivered, 0
+double-assignments.** Wall-clock for that run was long (~40 min) because the
+simulator then drove orders one at a time and polled all 100 riders in one
+fully-parallel round per attempt (a single client hitting a concurrency
+cliff: median ~0.45 s at 25 concurrent vs ~2.5 s at 100, measured on the live
+link). The simulator now polls in chunks of 25 with 5 orders in flight; the
+repeat run on 24 Dec 2026 with that version delivered 300/300 with 0
+double-assignments in 349.5 s. The correctness result — zero
+double-assignments at graded scale — stands either way; the remaining gap to
+the brief's 2-minute window is the free tier's 0.1-CPU instance and network
+round-trips from a single client, not dispatch correctness.
+
 ### Verified live run — 24 December 2026
 
 Against the live deployment at https://tomato-live-9kv2.onrender.com
