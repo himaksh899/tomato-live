@@ -78,18 +78,22 @@ async function main() {
     await req('POST', `/api/orders/${order.json.id}/status`, { token: restaurant.token, body: { status: 'ACCEPTED' } });
     const rdy = await req('POST', `/api/orders/${order.json.id}/status`, { token: restaurant.token, body: { status: 'READY' } });
     if (rdy.status === 200) ready++;
-    // Poll riders for an offer for this order, sequentially with early
-    // exit: Promise.all over all riders fires 100 requests per attempt and
-    // trips any per-IP rate limit at graded scale. Sequential polling finds
-    // the offer after ~half the riders on average and keeps total traffic
-    // ~100x lower.
+    // Poll all riders for an offer for this order in parallel. Offer
+    // polling is exempt from the server's rate limiter (high-frequency by
+    // design), so one parallel round per attempt is safe and finds the
+    // offer in roughly one round-trip instead of scanning riders one by
+    // one. Checking every rider also means a second simultaneous offer
+    // for the same order would be seen and counted below, not hidden by
+    // an early exit.
     for (let attempt = 0; attempt < 10; attempt++) {
-      let found = null;
-      for (let k = 0; k < riders.length; k++) {
-        const off = await req('GET', `/api/riders/${riders[k].id}/offers`, { token: riders[k].token }).catch(() => null);
+      const polls = await Promise.all(riders.map(async (rider) => {
+        const off = await req('GET', `/api/riders/${rider.id}/offers`, { token: rider.token }).catch(() => null);
         const o = off && off.json && (off.json.offers || []).find((x) => x.order_id === order.json.id);
-        if (o) { found = { rider: riders[k], offer: o }; break; }
-      }
+        return o ? { rider, offer: o } : null;
+      }));
+      const matches = polls.filter(Boolean);
+      if (matches.length > 1) doubleAssignments += matches.length - 1;
+      const found = matches[0] || null;
       if (found) {
         offered++;
         const acc = await req('POST', `/api/riders/${found.rider.id}/offers/${found.offer.offer_id}/accept`, { token: found.rider.token });

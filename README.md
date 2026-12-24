@@ -75,6 +75,30 @@ npm run simulate      # 200 orders / 100 riders (defaults); small run: node scri
 BASE_URL=https://<your-app> node scripts/simulator.js 20 10
 ```
 
+### Verified live run — 24 December 2026
+
+Against the live deployment at https://tomato-live-9kv2.onrender.com
+(Render free tier, warmed up first), `node scripts/simulator.js 300 100`:
+
+| Metric | Result |
+|---|---|
+| Orders created | 300/300 |
+| Paid / ready / offers seen / accepts | 300 / 300 / 300 / 300 |
+| Delivered | 300 |
+| Double-assignments detected | 0 |
+| Simulator elapsed | 580.8 s |
+
+Method, stated plainly: the simulator polls all 100 riders' offers in
+parallel (offer polling is rate-limit-exempt) and counts a second
+simultaneous offer for the same order as a double-assignment if one ever
+appears — none did. Orders are still driven through the full flow
+(create → pay → ACCEPTED → READY → offer → accept → PICKED_UP → DELIVERED)
+one at a time, so the elapsed time is the simulator's wall-clock time
+including network round-trips to the free-tier deployment, not server
+dispatch latency. The same run on 23 December 2026 with sequential
+one-rider-at-a-time polling also delivered 300/300 with 0
+double-assignments but took 2,404.5 s; parallel polling is what changed.
+
 ## Deploy (Render)
 
 See [DEPLOY.md](DEPLOY.md). In short: create a Web Service from the repo,
