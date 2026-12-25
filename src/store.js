@@ -1,8 +1,12 @@
 'use strict';
 const crypto = require('crypto');
+const { SpatialIndex } = require('./spatial');
 
 // In-memory stores. Single-instance by design (see ARCHITECTURE.md).
 // Swap for Redis/Postgres by replacing these Maps behind the same helpers.
+// Rider locations live in a grid spatial index (src/spatial.js) — the same
+// job as Redis GEO's geohash cells — so nearest-rider queries scan only
+// riders near the point instead of every rider.
 const users = new Map(); // id -> {id,name,email,passwordHash,role,created_at}
 const usersByEmail = new Map(); // email -> id
 const orders = new Map(); // id -> order
@@ -12,6 +16,33 @@ const processedWebhooks = new Map(); // webhook id -> {order_id, received_at}
 const idempotency = new Map(); // `${customerId}:${key}` -> orderId
 const orderLocks = new Set(); // order ids currently being dispatched
 const declinedByOrder = new Map(); // orderId -> Set<riderId>
+const riderIndex = new SpatialIndex(); // riderId -> grid cell (see spatial.js)
+
+// Keep the spatial index in step with a rider's latest ping.
+// prevLat/prevLng are the rider's position before this update (null on first ping).
+function indexRiderLocation(rider, prevLat, prevLng) {
+  riderIndex.update(
+    rider.id,
+    prevLat != null && prevLng != null ? { lat: prevLat, lng: prevLng } : null,
+    rider.lat != null && rider.lng != null ? { lat: rider.lat, lng: rider.lng } : null,
+  );
+}
+
+// Drop a rider from the index (e.g. eval reset takes them offline).
+function removeRiderFromIndex(rider) {
+  riderIndex.update(
+    rider.id,
+    rider.lat != null && rider.lng != null ? { lat: rider.lat, lng: rider.lng } : null,
+    null,
+  );
+}
+
+// Rider ids whose last ping was in cells covering radiusM around (lat, lng).
+// A superset of the riders actually inside the radius — callers still check
+// the exact distance, so the index narrows the scan without changing answers.
+function nearbyRiderIds(lat, lng, radiusM) {
+  return riderIndex.nearby(lat, lng, radiusM);
+}
 
 function newId() { return crypto.randomUUID(); }
 function nowIso() { return new Date().toISOString(); }
@@ -75,4 +106,5 @@ module.exports = {
   idempotency, orderLocks, declinedByOrder,
   newId, nowIso, nowMs, publicUser, createUser, getRider, isOnline,
   activeAssignments, orderPublic,
+  indexRiderLocation, removeRiderFromIndex, nearbyRiderIds,
 };

@@ -57,22 +57,29 @@ first failed step, so a green run means the whole flow works.
 - **Late accept loses cleanly.** Accepting after the 30 s expiry returns
   409 `OFFER_EXPIRED`; the order has already been re-offered to the next
   nearest rider.
-- This is covered by `npm test` (8/8, including parallel accepts of the same
-  offer → exactly one succeeds).
+- This is covered by `npm test` (17/17, including parallel accepts of the same
+  offer → exactly one succeeds, the batching cases, and the spatial-index
+  property test).
 
 ## 3. Honest limits (say these plainly)
 
 - **In-memory stores, single instance.** Orders, riders, offers and locks
   live in Maps (`src/store.js`); data is lost on restart and it cannot scale
-  horizontally yet. Nearest-rider search is an O(riders) **haversine scan**,
-  not live Redis GEO — fine at the graded scale (~30k distance computations
-  for 300 orders × 100 riders), the bottleneck past ~10k riders. Next step:
+  horizontally yet. Nearest-rider search uses a grid spatial index
+  (`src/spatial.js`, the same job as Redis GEO's geohash cells) with the
+  exact haversine distance still checked per candidate — property-tested to
+  never miss a rider inside the radius. Next step for shared state:
   Postgres + PostGIS / Redis GEO; dispatch logic unchanged.
 - **ETA is straight-line** haversine ÷ 8.33 m/s (30 km/h urban average) —
   ignores roads and traffic. Next step: a routing API.
-- **`/api/support/ask` is not an LLM.** It is a deterministic, grounded
-  lookup over real order data with delay classification, so it cannot invent
-  a status. An LLM could sit behind tool calls that read the same data.
+- **`/api/support/ask` is an LLM with tool calls when `GROQ_API_KEY` is set**
+  (free Groq key): the model may only call `get_order`, which reads the real
+  order data, so it cannot invent a status. Without a key, or if the model
+  call fails, the deterministic grounded lookup answers instead — same
+  response shape, `source: 'grounded'` vs `'llm_tools'`.
+- **Batching is real:** on accept, a second READY order from the same
+  restaurant (delivery within 1.5 km) is offered to the same rider as a
+  2-order batch — covered by `tests/batching.test.js`.
 - **Dispatch queue is in-memory** (100 ms worker tick, 1 s sweeper); next
   step is Redis Streams / BullMQ so dispatch survives restarts.
 

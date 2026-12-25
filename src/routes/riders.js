@@ -27,7 +27,10 @@ router.post('/:id/location', auth, (req, res, next) => {
     const lat = num(b.lat ?? b.latitude);
     const lng = num(b.lng ?? b.longitude);
     if (lat == null || lng == null) throw badRequest('lat and lng are required');
+    const prevLat = rider.lat;
+    const prevLng = rider.lng;
     rider.lat = lat; rider.lng = lng; rider.last_seen = Date.now();
+    store.indexRiderLocation(rider, prevLat, prevLng); // keep the spatial index in step
     // Live tracking: push updated location + ETA to subscribers of each
     // order this rider is carrying.
     for (const order of store.orders.values()) {
@@ -75,7 +78,7 @@ router.post('/:id/offers/:offerId/accept', auth, (req, res, next) => {
     if (result.error) {
       return res.status(result.error.status).json({ error: { code: result.error.code, message: result.error.message } });
     }
-    res.json({ ok: true, order_id: result.order_id, rider_id: result.rider_id, status: result.status });
+    res.json({ ok: true, order_id: result.order_id, rider_id: result.rider_id, status: result.status, ...(result.batch_offer ? { batch_offer: result.batch_offer } : {}) });
   } catch (e) {
     if (e.status === 403) return res.status(403).json({ error: { code: 'FORBIDDEN', message: e.message } });
     next(e);

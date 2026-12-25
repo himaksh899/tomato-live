@@ -6,13 +6,17 @@
 // - Nearest available rider, radius expansion 3 -> 5 -> 8 km.
 // - Surge-aware: if readyOrders / onlineRiders > 1.5, start at 5 km.
 // - Batching bonus: a rider already carrying an order from the SAME restaurant
-//   with capacity left and delivery within 1.5 km scores first.
+//   with capacity left and delivery within 1.5 km scores first; and on accept,
+//   a second READY order from the same restaurant nearby is offered to the
+//   same rider as a real 2-order batch (see maybeBatchOffer).
 // - Offers expire after 30 s; the sweeper marks the rider declined-for-order
 //   and re-queues dispatch for the next nearest rider.
-// - Location store: in-memory haversine scan here (Redis GEO is a future
-//   scaling path, not wired in this version — see ARCHITECTURE.md).
-//   The in-memory scan is O(riders) per dispatch and is fine at this scale;
-//   Redis GEO would make it O(log N + radius).
+// - Location store: rider pings go into a grid spatial index
+//   (src/spatial.js — the same job as Redis GEO's geohash cells), so
+//   findCandidates scans only riders near the delivery point instead of
+//   every rider; the exact haversine distance is still checked per
+//   candidate. A real Redis GEO / PostGIS would replace the index behind
+//   the same helpers (see ARCHITECTURE.md).
 const store = require('./store');
 const { haversineMeters, etaSeconds } = require('./geo');
 const tracking = require('./tracking');
@@ -45,7 +49,10 @@ function onlineRiderCount() {
 function findCandidates(order) {
   const declined = store.declinedByOrder.get(order.id) || new Set();
   const online = [];
-  for (const r of store.riders.values()) {
+  // Only riders in grid cells covering the 8 km max radius — never a full scan.
+  for (const riderId of store.nearbyRiderIds(order.delivery_lat, order.delivery_lng, 8000)) {
+    const r = store.riders.get(riderId);
+    if (!r) continue;
     if (!store.isOnline(r)) continue;
     if (declined.has(r.id)) continue;
     if (store.activeAssignments(r.id) >= r.capacity) continue;
@@ -148,6 +155,48 @@ function startSweeper() {
   }, 1000).unref();
 }
 
+// Batching bonus (real 2-order batch): after a rider accepts an order, look
+// for a second READY order from the SAME restaurant whose delivery is within
+// 1.5 km of the first order's delivery. If one exists and the rider still has
+// capacity, offer it to the same rider (30 s TTL, same accept path) so one
+// rider carries both orders on one route. Never offered twice: an order with
+// a live offer, or one this rider already declined, is skipped.
+function findBatchableOrder(riderId, firstOrder) {
+  for (const o of store.orders.values()) {
+    if (o.id === firstOrder.id) continue;
+    if (o.status !== 'READY' || o.assigned_rider_id) continue;
+    if (o.restaurant_id !== firstOrder.restaurant_id) continue;
+    if (liveOfferForOrder(o.id)) continue;
+    const declined = store.declinedByOrder.get(o.id);
+    if (declined && declined.has(riderId)) continue;
+    const d = haversineMeters(firstOrder.delivery_lat, firstOrder.delivery_lng, o.delivery_lat, o.delivery_lng);
+    if (d == null || d > 1500) continue;
+    return o;
+  }
+  return null;
+}
+
+function maybeBatchOffer(riderId, firstOrder) {
+  if (store.activeAssignments(riderId) >= store.getRider(riderId).capacity) return null;
+  const second = findBatchableOrder(riderId, firstOrder);
+  if (!second) return null;
+  const offer = {
+    offer_id: store.newId(),
+    order_id: second.id,
+    rider_id: riderId,
+    expires_at: Date.now() + OFFER_TTL_MS,
+    status: 'pending',
+    surge: false,
+    distance_m: null,
+    batched: true,
+    batch_of: firstOrder.id,
+    created_at: store.nowIso(),
+  };
+  store.offers.set(offer.offer_id, offer);
+  tracking.publish(second.id, { type: 'offer', order_id: second.id, rider_id: riderId, offer_id: offer.offer_id, batched: true });
+  return { offer_id: offer.offer_id, order_id: second.id };
+}
+
 // Atomic accept: synchronous check-and-reserve with NO await between the
 // check and the mutation, so parallel accepts cannot double-assign.
 // (Node runs this whole function on one tick; nothing can interleave.)
@@ -180,7 +229,10 @@ function acceptOffer(riderId, offerId) {
     if (o.order_id === order.id && o.offer_id !== offerId && o.status === 'pending') o.status = 'expired';
   }
   tracking.publishOrder(order, { rider: { id: riderId, lat: rider.lat, lng: rider.lng } });
-  return { ok: true, order_id: order.id, rider_id: riderId, status: order.status };
+  // Batching: offer a second same-restaurant order to this rider, if one is
+  // ready nearby and the rider still has capacity.
+  const batchOffer = maybeBatchOffer(riderId, order);
+  return { ok: true, order_id: order.id, rider_id: riderId, status: order.status, batch_offer: batchOffer };
 }
 
 module.exports = {

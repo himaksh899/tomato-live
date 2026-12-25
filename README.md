@@ -39,14 +39,14 @@ Docs: `GET /docs` (Swagger UI), `GET /openapi.json`. Health: `GET /health`.
 |---|---|---|
 | M1 | Auth + roles (JWT), validation, one error format `{error:{code,message}}` | ✅ |
 | M2 | State machine PLACED→ACCEPTED→READY→PICKED_UP→DELIVERED, cancellation, idempotent creation | ✅ |
-| M3 | Rider pings (5 s), in-memory GEO + haversine, 60 s offline | ✅ |
+| M3 | Rider pings (5 s), grid spatial index (same job as Redis GEO cells) + haversine, 60 s offline | ✅ |
 | M4 | Async dispatch worker, nearest rider, 3→5→8 km radius, 30 s offer expiry + re-queue, atomic accept, capacity | ✅ |
 | M5 | SSE tracking `/api/orders/:id/track`, live rider location + ETA (haversine / 8.33 m/s) | ✅ |
 | M6 | Signed payment webhook, HMAC verify, 5-min skew, replay → `duplicate:true` | ✅ |
-| M7 | `POST /api/support/ask` — grounded only in real order data, delay classification | ✅ |
+| M7 | `POST /api/support/ask` — LLM (Groq) with a `get_order` tool call when `GROQ_API_KEY` is set, grounded lookup fallback; delay classification | ✅ |
 | G1 | Integration tests for dispatch races (`npm test`) | ✅ |
 | G2 | Simulator: 200 orders + 100 moving riders (`npm run simulate`) | ✅ |
-| Bonus | Batching (same-restaurant, nearby delivery scores first), surge-aware radius | ✅ |
+| Bonus | Batching: on accept, a second READY order from the same restaurant (delivery ≤1.5 km) is offered to the same rider — a real 2-order batch; surge-aware radius | ✅ |
 | Bonus | Rate limiting (10000/min/IP on orders/status/auth/support; offer polling + location pings exempt — they are high-frequency by design) | ✅ |
 
 ## API (exact contract)
@@ -56,7 +56,7 @@ Docs: `GET /docs` (Swagger UI), `GET /openapi.json`. Health: `GET /health`.
 - `POST /api/orders/:id/status` `{status}` — ACCEPTED requires `payment_status=paid` (else 409 `PAYMENT_REQUIRED`); illegal → 409 `INVALID_TRANSITION`
 - `POST /api/riders/:id/location` `{lat, lng}` → `{ok:true, rider_id, online:true}`
 - `GET /api/riders/:id/offers` → `{"offers":[{"offer_id","order_id"}]}`
-- `POST /api/riders/:id/offers/:offerId/accept` → `{ok:true, order_id, rider_id, status}`
+- `POST /api/riders/:id/offers/:offerId/accept` → `{ok:true, order_id, rider_id, status}` (+ `batch_offer: {offer_id, order_id}` when a second same-restaurant order is batched to this rider)
 - `GET /api/orders/:id` → full order (incl. `assigned_rider_id` / `rider_id`, `eta_seconds`)
 - `GET /api/orders/:id/track` → SSE snapshot + updates + 15 s heartbeat
 - `POST /api/payments/webhook` — header `X-Signature: t=<unix>,v1=<hex HMAC-SHA256(secret, "<t>.<raw body>")>`
@@ -126,10 +126,12 @@ See [DEPLOY.md](DEPLOY.md). In short: create a Web Service from the repo,
 - No AI-generated code was shipped unverified: every graded behaviour
   (idempotency, payment gate, atomic accept, webhook replay, offer expiry)
   has a passing test or a recorded smoke-test step.
-- AI support (`/api/support/ask`) is **not** a language model: it is a
-  deterministic, grounded lookup over real order data — it cannot invent a
-  status. (A model call would add latency, cost and hallucination risk for
-  no benefit on factual order questions.)
+- AI support (`/api/support/ask`): when `GROQ_API_KEY` is set (free key from
+  console.groq.com), a Groq model answers using **only** the `get_order` tool,
+  which reads the real order — it cannot invent a status. Without a key, or
+  if the model call fails, the deterministic grounded lookup answers instead
+  (same response shape, `source: 'grounded'` vs `'llm_tools'`). Both paths
+  share one snapshot definition, so they can never disagree about an order.
 
 ## What I'd do next
 

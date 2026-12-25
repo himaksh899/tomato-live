@@ -18,7 +18,7 @@ router.post('/actors', async (req, res, next) => {
     if (!EVAL_ENABLED) {
       return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Eval endpoints are disabled' } });
     }
-    for (const r of store.riders.values()) { r.last_seen = null; }
+    for (const r of store.riders.values()) { store.removeRiderFromIndex(r); r.last_seen = null; }
     const b = req.body || {};
     const nRiders = Math.max(0, Math.min(1000, Number(b.riders) || 0));
     const nRestaurants = Math.max(0, Math.min(1000, Number(b.restaurants) || 0));
@@ -41,6 +41,7 @@ router.post('/actors', async (req, res, next) => {
         const r = store.getRider(user.id);
         r.capacity = capacity;
         r.lat = lat; r.lng = lng; r.last_seen = Date.now();
+        store.indexRiderLocation(r, null, null);
       }
       return { id: user.id, token: signToken(user), ...(role === 'rider' ? { capacity } : {}) };
     };

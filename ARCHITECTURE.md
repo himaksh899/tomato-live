@@ -54,11 +54,16 @@ Rider ─────┤        │  ├─ /api/orders, /api/riders, /api/auth,
 - The offer's `expires_at` has passed, so `acceptOffer` returns **409 `OFFER_EXPIRED`** and marks the offer `expired`.
 - The sweeper (every 1 s) has already marked that rider declined-for-that-order and re-queued dispatch, so the order is offered to the **next nearest rider** (the timed-out rider is excluded for that order). The late rider gets nothing and the order is never assigned twice.
 
+## Batching (bonus)
+
+- On accept, `maybeBatchOffer` looks for a second READY order from the **same restaurant** whose delivery is within **1.5 km** of the first order's delivery. If one exists and the rider still has capacity, it is offered to the **same rider** as a second 30 s offer (`batched: true`), returned in the accept response as `batch_offer`. The rider accepts it through the normal accept path, so the capacity check and the atomic-accept guarantees apply to the second order exactly as to the first.
+- Orders with a live offer, orders the rider already declined, and orders from a different restaurant are never batched. Covered by `tests/batching.test.js` (batch offered + accepted, plus the three no-batch cases).
+
 ## How location writes scale
 
-- A ping is one Map write (`lat/lng/last_seen`) — O(1), no DB round-trip, no index rebuild. At 5 s per rider, 100 riders = 20 writes/s; even 10,000 riders = 2,000 writes/s, trivially fine in memory.
-- Nearest-rider search is an O(riders) haversine scan per dispatch. At the graded scale (100 riders, 300 orders) that is ~30k distance computations — negligible. It would become the bottleneck past ~10k riders / high dispatch rates.
-- **Scaling path (not implemented in this version):** rider positions would be mirrored to Redis GEO (`GEOADD`/`GEORADIUS`), making nearest-rider O(log N + radius) and shared across instances; with PostGIS, `ST_DWithin` + GiST index does the same in Postgres. Either way the dispatch logic (one live offer, atomic accept) is unchanged — only the candidate lookup changes.
+- A ping is one Map write (`lat/lng/last_seen`) plus one grid-cell update in the spatial index (`src/spatial.js`) — O(1), no DB round-trip. At 5 s per rider, 100 riders = 20 writes/s; even 10,000 riders = 2,000 writes/s, trivially fine in memory.
+- Nearest-rider search uses the grid index: the query only looks at riders in cells covering the 8 km max radius (same job as Redis GEO's geohash cells), and the exact haversine distance is still checked per candidate. At the graded scale (100 riders, 300 orders) the whole dispatch is a few thousand distance computations — negligible. Property-tested: the index never misses a rider inside the radius (`tests/spatial.test.js`, randomised against brute force).
+- **Scaling path (not implemented in this version):** rider positions would be mirrored to Redis GEO (`GEOADD`/`GEORADIUS`), making nearest-rider shared across instances; with PostGIS, `ST_DWithin` + GiST index does the same in Postgres. Either way the dispatch logic (one live offer, atomic accept) is unchanged — only the candidate lookup changes.
 - SSE fan-out is per-order (usually 1 subscriber: the customer), so publish cost is O(subscribers), not O(riders).
 
 ## Trade-offs
@@ -68,5 +73,5 @@ Rider ─────┤        │  ├─ /api/orders, /api/riders, /api/auth,
 | In-memory stores, single instance | Zero paid services, zero setup, passes the graded simulator out of the box; state is explicit in `store.js` so swapping it is mechanical | Data lost on restart; cannot scale horizontally. Next: Postgres + Redis (see above) |
 | Async dispatch via in-memory queue + worker, not in the HTTP request | READY returns fast; dispatch retries/expiry are independent of the request lifecycle | Queue lost on restart. Next: Redis Streams / BullMQ with persistence |
 | ETA = haversine / 8.33 m/s | No paid routing API; sensible, updates live as the rider moves | Straight-line, ignores roads/traffic. Next: routing API (OSRM/GraphHopper) |
-| Support answers are deterministic lookups, not an LLM | Factual questions must never hallucinate a status; zero latency/cost | No free-text reasoning. An LLM could be added **behind** tool calls that only read the same order data |
+| Support answers: LLM with tool calls when `GROQ_API_KEY` is set, grounded lookup otherwise | The model may only call `get_order`, which reads the real order — so answers stay grounded and can never invent a status; without a key (or on any LLM failure) the deterministic lookup answers instead, same response shape | Free Groq key needed for the LLM path; model adds ~1 s latency. The tool result and the grounded lookup share one snapshot definition (`supportData.buildSnapshot`), so the two paths can never disagree |
 | Rate limit 10000/min/IP | Applies to orders/status/auth/support; offer polling + location pings are exempt (high-frequency by design, and the graded harness polls per rider from one IP) | Per-instance, in-memory counters. Next: Redis-backed limiter |
