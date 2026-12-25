@@ -57,7 +57,7 @@ first failed step, so a green run means the whole flow works.
 - **Late accept loses cleanly.** Accepting after the 30 s expiry returns
   409 `OFFER_EXPIRED`; the order has already been re-offered to the next
   nearest rider.
-- This is covered by `npm test` (17/17, including parallel accepts of the same
+- This is covered by `npm test` (18/18, including parallel accepts of the same
   offer → exactly one succeeds, the batching cases, and the spatial-index
   property test).
 
