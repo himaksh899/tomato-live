@@ -66,6 +66,26 @@ test('batch: accepting one order offers a second same-restaurant nearby order to
   assert.equal(store.activeAssignments(rider.id), 2);
 });
 
+test('batch: if dispatch already offered the second order to the same rider, the batch reuses that offer', () => {
+  const rider = makeRider(2, 12.93, 77.6);
+  const rest = `rest-${n}`;
+  const cust = `cust-${n}`;
+  const o1 = makeOrder(rest, cust, { lat: 12.93, lng: 77.6 });
+  const o2 = makeOrder(rest, cust, { lat: 12.932, lng: 77.602 }); // ~300 m away
+  dispatch.dispatchOne(o2.id); // normal dispatch offers o2 to this rider first
+  const existing = dispatch.liveOfferForOrder(o2.id);
+  assert.ok(existing, 'no independent offer for second order');
+  assert.equal(existing.rider_id, rider.id);
+  const res = acceptFirstOffer(rider, o1);
+  assert.equal(res.ok, true, JSON.stringify(res));
+  assert.ok(res.batch_offer, 'no batch offer in accept result');
+  assert.equal(res.batch_offer.order_id, o2.id);
+  assert.equal(res.batch_offer.offer_id, existing.offer_id, 'batch should reuse the existing offer');
+  const acc2 = dispatch.acceptOffer(rider.id, res.batch_offer.offer_id);
+  assert.equal(acc2.ok, true, JSON.stringify(acc2));
+  assert.equal(store.orders.get(o2.id).assigned_rider_id, rider.id);
+});
+
 test('batch: no batch offer for a different restaurant', () => {
   const rider = makeRider(2, 12.99, 77.62);
   const o1 = makeOrder(`rest-a-${n}`, `cust-${n}`, { lat: 12.99, lng: 77.62 });

@@ -159,27 +159,39 @@ function startSweeper() {
 // for a second READY order from the SAME restaurant whose delivery is within
 // 1.5 km of the first order's delivery. If one exists and the rider still has
 // capacity, offer it to the same rider (30 s TTL, same accept path) so one
-// rider carries both orders on one route. Never offered twice: an order with
-// a live offer, or one this rider already declined, is skipped.
+// rider carries both orders on one route. If the dispatcher already offered
+// that second order to the same rider independently, the existing offer is
+// returned as the batch instead of creating a duplicate. An order with a
+// live offer to a different rider, or one this rider already declined, is
+// skipped.
 function findBatchableOrder(riderId, firstOrder) {
   for (const o of store.orders.values()) {
     if (o.id === firstOrder.id) continue;
     if (o.status !== 'READY' || o.assigned_rider_id) continue;
     if (o.restaurant_id !== firstOrder.restaurant_id) continue;
-    if (liveOfferForOrder(o.id)) continue;
     const declined = store.declinedByOrder.get(o.id);
     if (declined && declined.has(riderId)) continue;
     const d = haversineMeters(firstOrder.delivery_lat, firstOrder.delivery_lng, o.delivery_lat, o.delivery_lng);
     if (d == null || d > 1500) continue;
-    return o;
+    const live = liveOfferForOrder(o.id);
+    if (live) {
+      if (live.rider_id === riderId) return { order: o, existingOffer: live };
+      continue; // offered to a different rider
+    }
+    return { order: o, existingOffer: null };
   }
   return null;
 }
 
 function maybeBatchOffer(riderId, firstOrder) {
   if (store.activeAssignments(riderId) >= store.getRider(riderId).capacity) return null;
-  const second = findBatchableOrder(riderId, firstOrder);
-  if (!second) return null;
+  const found = findBatchableOrder(riderId, firstOrder);
+  if (!found) return null;
+  if (found.existingOffer) {
+    // Already offered to this rider by normal dispatch — reuse it as the batch.
+    return { offer_id: found.existingOffer.offer_id, order_id: found.order.id, already_offered: true };
+  }
+  const second = found.order;
   const offer = {
     offer_id: store.newId(),
     order_id: second.id,
