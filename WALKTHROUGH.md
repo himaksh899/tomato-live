@@ -94,3 +94,18 @@ wall-clock including network and free-tier round-trips from a single client
 2-minute window for that reason (free-tier 0.1-CPU instance), not because of
 dispatch correctness. The simulator polls every rider, so a second
 simultaneous offer for the same order would be counted, not hidden.
+
+### Final verification — 26 Dec 2026 (live link, no restart between scenarios)
+
+- `npm test`: **18/18 pass** (local).
+- Live `/health`: **200 in 13.2 s** (free-tier wake; once awake, calls are fast).
+- Scenario 1 — `node scripts/demo.js` against the live link: full flow green,
+  order DELIVERED.
+- Scenario 2 — same live server, no restart: two same-restaurant orders,
+  accept returned `batch_offer`, both accepts 200, both orders assigned to
+  the same rider. No stale state from scenario 1 blocked scenario 2.
+- No `.env` tracked; secret scan of the tree clean.
+- Still open: no `GROQ_API_KEY` on Render, so `/api/support/ask` answers via
+  the grounded lookup (LLM tool-calling path dormant, not broken). Setting
+  the key is optional before submit.
+- Not submitted yet — submit due Sun 27 Dec 2026, 11:59 PM IST.
