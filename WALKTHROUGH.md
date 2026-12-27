@@ -108,4 +108,18 @@ simultaneous offer for the same order would be counted, not hidden.
 - Still open: no `GROQ_API_KEY` on Render, so `/api/support/ask` answers via
   the grounded lookup (LLM tool-calling path dormant, not broken). Setting
   the key is optional before submit.
-- Not submitted yet — submit due Sun 27 Dec 2026, 11:59 PM IST.
+
+### Submit-day verification — 27 Dec 2026 (live link, no restart between scenarios)
+
+- `npm test`: **18/18 pass** (local, re-run 27 Dec).
+- Live `/health`: **200 in 12.4 s** (free-tier wake; once awake, calls are fast).
+- Scenario 1 — `node scripts/demo.js` against the live link: full flow green,
+  order DELIVERED.
+- Scenario 2 — same live server, no restart: two same-restaurant orders,
+  accept returned `batch_offer`, both accepts 200, both orders assigned to
+  the same rider. No stale state from scenario 1 blocked scenario 2.
+- No `.env` tracked; secret scan of the tree clean.
+- Still open: no `GROQ_API_KEY` on Render — support answers via the grounded
+  lookup (LLM tool-calling path dormant, not broken).
+- **Ready to submit** — verification done 27 Dec 2026; submit due today,
+  Sun 27 Dec 2026, 11:59 PM IST. Commit days 23–27 Dec, five consecutive days.
